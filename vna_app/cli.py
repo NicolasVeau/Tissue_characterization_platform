@@ -38,6 +38,17 @@ def _apply_antispur(args) -> None:
     args.start, args.stop, args.points = float(start), float(stop), points
 
 
+def _apply_device_avg(vna, args) -> None:
+    """Moyenne interne de l'appareil (reg 0x40, « IFBW ») si --device-avg ; sinon inchangée."""
+    n = getattr(args, "device_avg", None)
+    if n is not None:
+        vna.set_average(n)
+        print(
+            f"moyenne interne appareil (0x40) : ×{n} "
+            f"— plancher S21 abaissé de {10 * np.log10(n):.0f} dB, sweep ×{n} plus lent"
+        )
+
+
 def cmd_info(args) -> int:
     with LiteVNA(args.port) as vna:
         info = vna.device_info()
@@ -45,6 +56,7 @@ def cmd_info(args) -> int:
     print(f"protocol version: {info['protocol_version']}")
     print(f"hardware rev    : {info['hardware_revision']}")
     print(f"firmware        : {info['firmware']}")
+    print(f"moyenne interne : {info['average']} (reg 0x40, persiste = menu AVG de l'écran)")
     return 0
 
 
@@ -56,9 +68,10 @@ def cmd_sweep(args) -> int:
     cal = Calibration.load(args.cal) if args.cal else None
     _apply_antispur(args)
     with LiteVNA(args.port) as vna:
-        info = vna.device_info()
         if args.power is not None:
             vna.set_power(adf4350=args.power)
+        _apply_device_avg(vna, args)
+        info = vna.device_info()
         vna.configure_sweep(args.start, args.stop, args.points, args.avg)
         freqs, s_raw = vna.sweep()
         step = vna.step_hz
@@ -89,6 +102,7 @@ def cmd_record(args) -> int:
         return 2
     _apply_antispur(args)
     with open_device(args.port) as vna:
+        _apply_device_avg(vna, args)
         info = vna.device_info()
         vna.configure_sweep(args.start, args.stop, args.points, args.avg)
         meta = {
@@ -96,6 +110,7 @@ def cmd_record(args) -> int:
             "step_hz": vna.step_hz,
             "points": vna.points,
             "averaging": vna.averaging,
+            "device_average": vna.device_average,
             "firmware": info["firmware"],
             "hardware_revision": info["hardware_revision"],
             "port": args.port,
@@ -233,7 +248,11 @@ def _load_eps_refs(path, freqs):
             for k in EPS_STANDARDS:
                 f = np.asarray(z[f"f_{k}"], dtype=float)
                 if f.shape != freqs.shape or float(np.abs(f - freqs).max()) > 1.0:
-                    raise CalibrationError(f"{k}: grille différente du sweep demandé")
+                    raise CalibrationError(
+                        f"{k}: grille différente du sweep demandé "
+                        f"({f[0] / 1e6:g}–{f[-1] / 1e6:g} MHz, {f.size} pts ≠ "
+                        f"{freqs[0] / 1e6:g}–{freqs[-1] / 1e6:g} MHz, {freqs.size} pts)"
+                    )
                 g.append(np.asarray(z[f"s_{k}"], dtype=complex)[:, 0])
             liquid = str(z["ref_liquid"]) if "ref_liquid" in z else "water"
     except (OSError, KeyError, ValueError) as e:
@@ -263,10 +282,12 @@ def cmd_noise(args) -> int:
     freqs = None
     meds, dts, sig11s, sig21s, mean11s, gains, depss = [], [], [], [], [], [], []
     with open_device(args.port) as vna:
+        _apply_device_avg(vna, args)
         info = vna.device_info()
         print(
             f"firmware {info['firmware']} — {args.points} pts, "
-            f"{args.start / 1e6:g}–{args.stop / 1e6:g} MHz, {args.sweeps} sweeps par averaging"
+            f"{args.start / 1e6:g}–{args.stop / 1e6:g} MHz, {args.sweeps} sweeps par averaging "
+            f"(moyenne interne ×{info['average']})"
         )
         print("charge fixe requise : ne pas toucher la sonde pendant la mesure")
         head = (
@@ -394,6 +415,12 @@ def main(argv=None) -> int:
             "--antispur",
             action="store_true",
             help="décale la grille pour éviter les raies internes du LiteVNA (peigne 12 MHz)",
+        )
+        sp.add_argument(
+            "--device-avg",
+            type=int,
+            help="moyenne interne de l'appareil (reg 0x40, « IFBW ») 1..255 : plancher S21 "
+            "−10·log10(N) dB, sweep ×N ; persiste dans l'appareil ; inchangée si absent",
         )
     args = p.parse_args(argv)
     try:

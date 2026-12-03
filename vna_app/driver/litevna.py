@@ -35,6 +35,14 @@ REG_SWEEP_STEP = 0x10
 REG_SWEEP_POINTS = 0x20
 REG_VALUES_PER_FREQ = 0x22
 REG_FIFO = 0x30
+# Moyenne interne du LiteVNA (« IFBW ») : l'appareil moyenne N mesures AVANT le FIFO et
+# n'envoie qu'UNE entrée par point quelle que soit la valeur (trafic USB ÷ N). Mesuré au
+# banc (2026-11-25, firmware 2.2) : temps/point ∝ N (~1,5 ms × N, débit 531 entrées/s à
+# N=1), plancher de bruit −10·log10(N) dB — σ(S21) suit jusqu'à ×128 (−92 → −114 dB) ;
+# σ(S11) sature à ≈ −64 dB dès N≈8 (plancher de stabilité, inutile au-delà pour ε*).
+# Persiste dans l'appareil : c'est le réglage AVG du menu à l'écran (trouvé à 2 d'usine).
+REG_AVERAGE = 0x40
+DEVICE_AVG_MAX = 255
 REG_SI5351_POWER = 0x41  # puissance source < ~140 MHz
 REG_ADF4350_POWER = 0x42  # puissance source > ~140 MHz
 POWER_MAX = 3  # niveaux 0 (min) .. 3 (max, défaut ADF4350)
@@ -197,6 +205,7 @@ class LiteVNA:
         self.step_hz = 0
         self.points = 0
         self.averaging = 1
+        self.device_average = 1  # registre 0x40, lu à la connexion (persiste dans l'appareil)
         self._thread: Optional[threading.Thread] = None
         self._stop_evt = threading.Event()
 
@@ -295,6 +304,7 @@ class LiteVNA:
         self.fw_minor = self.read_reg(REG_FW_MINOR)
         if self.variant != VARIANT_SAA2:
             raise LiteVNAError(f"deviceVariant=0x{self.variant:02x}, attendu 0x02 (SAA2/LiteVNA)")
+        self.device_average = self.read_reg(REG_AVERAGE, 1) or 1
 
     def set_power(self, adf4350: Optional[int] = None, si5351: Optional[int] = None) -> None:
         """Puissance de la source : `adf4350` (> ~140 MHz, défaut matériel 3), `si5351`
@@ -316,6 +326,29 @@ class LiteVNA:
         self._port()
         return self.read_reg(REG_ADF4350_POWER, 1), self.read_reg(REG_SI5351_POWER, 1)
 
+    def set_average(self, n: int) -> None:
+        """Moyenne interne de l'appareil (registre 0x40, équivalent IFBW), 1..255.
+
+        Plancher de bruit −10·log10(n) dB, sweep n fois plus lent ; voir REG_AVERAGE.
+        La valeur PERSISTE dans l'appareil (même réglage que le menu AVG à l'écran).
+        Relit le registre pour vérifier."""
+        self._check_not_streaming()
+        n = int(n)
+        if not 1 <= n <= DEVICE_AVG_MAX:
+            raise ValueError(f"moyenne appareil dans 1..{DEVICE_AVG_MAX}")
+        self._port()
+        self.write_reg(REG_AVERAGE, n, 1)
+        got = self.read_reg(REG_AVERAGE, 1)
+        if got != n:
+            raise LiteVNAError(f"moyenne appareil refusée (reg 0x40) : {got} (voulu {n})")
+        self.device_average = n
+
+    def get_average(self) -> int:
+        """Moyenne interne (registre 0x40) lue dans l'appareil."""
+        self._port()
+        self.device_average = self.read_reg(REG_AVERAGE, 1) or 1
+        return self.device_average
+
     def device_info(self) -> dict:
         self._port()
         return {
@@ -323,6 +356,7 @@ class LiteVNA:
             "protocol_version": self.protocol_version,
             "hardware_revision": self.hw_revision,
             "firmware": f"{self.fw_major}.{self.fw_minor}",
+            "average": self.device_average,
         }
 
     # -- sweep -----------------------------------------------------------------
@@ -392,7 +426,8 @@ class LiteVNA:
         n_total = points * avg
         # Réécrire un registre de sweep vide le FIFO et relance un sweep propre.
         self.write_reg(REG_SWEEP_POINTS, points, 2)
-        deadline = time.monotonic() + n_total / 200.0 + 3.0
+        # Chaque entrée FIFO prend device_average fois plus de temps (moyenne interne 0x40).
+        deadline = time.monotonic() + n_total * max(1, self.device_average) / 200.0 + 3.0
         cap = 3 * n_total
         counts = np.zeros(points, dtype=np.int64)
         missing = n_total

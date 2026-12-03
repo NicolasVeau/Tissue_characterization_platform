@@ -18,6 +18,7 @@ class FakeSerial:
             L.REG_HW_REVISION: 2,
             L.REG_FW_MAJOR: 2,
             L.REG_FW_MINOR: 2,
+            L.REG_AVERAGE: 1,
         }
         self.regs.update(regs or {})
         self.stale = stale  # entrées résiduelles servies après le 1er restart
@@ -353,3 +354,34 @@ def test_antispur_idempotent():
     for args in ((400_000_000, 3_000_000_000, 201), (400_000_000, 3_000_000_000, 1001)):
         g = L.antispur_grid(*args)
         assert L.antispur_grid(g[0], g[1], g[2]) == g
+
+
+def test_set_average_sim():
+    """Registre 0x40 : écriture vérifiée par relecture, reflété dans device_info."""
+    from vna_app.driver.sim import open_device
+
+    with open_device("sim") as v:
+        assert v.device_average == 1
+        v.set_average(8)
+        assert v.get_average() == 8
+        assert v.device_info()["average"] == 8
+        for bad in (0, 256):
+            with pytest.raises(ValueError):
+                v.set_average(bad)
+
+
+def test_device_average_scales_noise_sim():
+    """0x40 : toujours une entrée par point, bruit divisé par √N (modèle du simulateur)."""
+    import numpy as np
+
+    from vna_app.driver.sim import open_device
+
+    sig = {}
+    for n in (1, 16):
+        with open_device("sim:rate=0,noise=1e-3,seed=5") as v:
+            v.set_average(n)
+            v.configure_sweep(1e9, 1.5e9, 21, averaging=1)
+            s = np.stack([v.sweep()[1] for _ in range(8)])
+            m = s.mean(axis=0)
+            sig[n] = float(np.median(np.sqrt((abs(s - m) ** 2).sum(axis=0) / 7)))
+    assert 0.15 < sig[16] / sig[1] < 0.40

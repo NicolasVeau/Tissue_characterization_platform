@@ -10,6 +10,7 @@ import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
 pytest.importorskip("PyQt5")
+from PyQt5 import QtGui  # noqa: E402
 from PyQt5.QtWidgets import QApplication, QFileDialog, QMessageBox  # noqa: E402
 
 from vna_app.gui import main_window as mw  # noqa: E402
@@ -783,3 +784,82 @@ def test_antispur_checkbox_adjusts_grid(win):
     assert a % 12e6 == 6e6
     assert ((b - a) / (n - 1)) % 12e6 == 0
     assert "anti-raies" in win.status.text()
+
+
+def test_device_avg_spin_from_device_and_to_worker(win):
+    """La moyenne interne (0x40) est relue à la connexion (elle persiste dans l'appareil)
+    puis transmise au worker avec la configuration du sweep."""
+    win.on_connected({"firmware": "2.2", "average": 8})
+    assert win.dev_avg.value() == 8
+    got = []
+    win._configure.connect(lambda a, b, n, g, d: got.append(d))
+    win.dev_avg.setValue(4)
+    MainWindow.start(win, False)  # la fixture neutralise win.start (pas de matériel)
+    assert got[-1] == 4
+
+
+def test_waterfall_log_presentation():
+    """Axe f log (image rééchantillonnée), couleur = log10(valeur), niveaux API linéaires."""
+    from vna_app.gui.waterfall import Waterfall
+
+    app = QApplication.instance() or QApplication([])  # noqa: F841  (garder l'app en vie)
+    w = Waterfall("t", "ε'")
+    w.show()
+    f = np.linspace(0.5e6, 1000.5e6, 201)
+    for _ in range(3):
+        w.push(f, np.full(201, 100.0))
+    assert w.getPlotItem().getAxis("bottom").logMode
+    np.testing.assert_allclose(w.img.image, 2.0)  # log10(100), constant sous rééchantillonnage
+    lg0, lg1 = np.log10(0.5e6), np.log10(1000.5e6)
+    r = w.img.mapRectToParent(w.img.boundingRect())
+    step = (lg1 - lg0) / 200
+    assert abs(r.left() - (lg0 - step / 2)) < 1e-9 and abs(r.width() - (lg1 - lg0 + step)) < 1e-9
+    w.set_scale(5.0, 60.0, auto=False)
+    assert w.levels == (5.0, 60.0)  # l'API reste en valeurs linéaires
+    lo, hi = w.bar.levels()
+    assert abs(lo - np.log10(5.0)) < 1e-9 and abs(hi - np.log10(60.0)) < 1e-9
+    w.close()
+
+
+def test_waterfall_log_handles_nonpositive():
+    """Valeurs ≤ 0 ou non finies : plancher au plus petit positif, pas de -inf/NaN."""
+    from vna_app.gui.waterfall import Waterfall
+
+    app = QApplication.instance() or QApplication([])  # noqa: F841  (garder l'app en vie)
+    w = Waterfall("t", "tan δ")
+    w.show()
+    f = np.linspace(1e6, 1e9, 31)
+    v = np.full(31, 0.5)
+    v[3], v[7], v[11] = -0.2, 0.0, np.nan
+    w.push(f, v)
+    assert np.isfinite(w.img.image).all()
+    assert w.img.image.min() >= np.log10(0.5) - 1e-9  # plancher = plus petit positif
+    w.close()
+
+
+def test_waterfall_iso_levels_geometric_labelled_linear():
+    """Isocontours en niveaux géométriques, étiquetés en valeurs linéaires de ε''."""
+    from vna_app.gui.waterfall import Waterfall
+
+    app = QApplication.instance() or QApplication([])  # noqa: F841  (garder l'app en vie)
+    w = Waterfall("t", "ε'", aux_label="ε''", n_iso=3)
+    w.show()
+    f = np.linspace(1e6, 1e9, 31)
+    for k in range(6):
+        w.push(f, np.full(31, 10.0), aux=np.full(31, 10.0**k))
+    assert len(w._iso) == 3
+    txt = w._iso_txt.toPlainText()
+    assert "isocontours ε''" in txt
+    # étiquettes linéaires : au moins une valeur >= 10 (et pas des exposants ~1..5)
+    assert any(float(x) >= 10.0 for x in txt.split(":")[1].split(","))
+    w.close()
+
+
+def test_full_hue_colormap_spans_violet_to_red():
+    from vna_app.gui.waterfall import full_hue_colormap
+
+    lut = full_hue_colormap().getLookupTable(nPts=256)
+    assert tuple(lut[0]) == (255, 0, 255)  # 300° : violet/magenta
+    assert tuple(lut[-1]) == (255, 0, 0)  # 0° : rouge
+    hues = {QtGui.QColor(*c).hue() for c in lut}
+    assert len(hues) > 200  # toutes les nuances, pas quelques paliers

@@ -90,3 +90,28 @@ def test_noise_antispur_avoids_comb(tmp_path, capsys):
         f = z["freqs"]
     r = f % 12e6
     assert float(np.minimum(r, 12e6 - r).min()) >= 6e6 - 1.0  # tous à une demi-dent
+
+
+def test_noise_device_avg_scales(tmp_path, capsys):
+    """--device-avg N (reg 0x40) : σ divisé par ~√N à valuesPerFrequency constant."""
+    args = ["noise", "--start", "400e6", "--stop", "3e9", "--points", "21",
+            "--avg-list", "1", "--sweeps", "8"]
+    out = tmp_path / "noise.npz"
+    rc = cli.main(["--port", "sim:rate=0,noise=1e-3,seed=7", *args, "--out", str(out)])
+    assert rc == 0
+    with np.load(out) as z:
+        ref = float(np.median(z["sigma_s11"][0]))
+    rc = cli.main(["--port", "sim:rate=0,noise=1e-3,seed=7", *args,
+                   "--device-avg", "16", "--out", str(out)])
+    assert rc == 0
+    assert "moyenne interne appareil (0x40) : ×16" in capsys.readouterr().out
+    with np.load(out) as z:
+        ratio = float(np.median(z["sigma_s11"][0])) / ref
+    assert 0.15 < ratio < 0.40
+
+
+def test_noise_device_avg_invalid_exit_2(tmp_path, capsys):
+    rc = cli.main(["--port", "sim:rate=0", "noise", "--points", "21",
+                   "--avg-list", "1", "--sweeps", "2", "--device-avg", "0"])
+    assert rc == 2
+    assert "moyenne appareil" in capsys.readouterr().err

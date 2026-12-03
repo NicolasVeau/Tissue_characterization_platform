@@ -93,6 +93,7 @@ class SimSerial:
             L.REG_SWEEP_STEP: 0,
             L.REG_SWEEP_POINTS: 0,
             L.REG_VALUES_PER_FREQ: 1,
+            L.REG_AVERAGE: 1,
             L.REG_ADF4350_POWER: 3,
             L.REG_SI5351_POWER: 1,
         }
@@ -159,6 +160,9 @@ class SimSerial:
     def _make_entries(self, n: int) -> bytes:
         points = int(self.regs[L.REG_SWEEP_POINTS])
         avg = max(1, int(self.regs[L.REG_VALUES_PER_FREQ]))
+        # Moyenne interne (0x40) : toujours UNE entrée par point, mais chaque entrée coûte
+        # devavg unités de temps et son bruit est divisé par √devavg (moyenne avant FIFO).
+        devavg = max(1, int(self.regs.get(L.REG_AVERAGE, 1)))
         if points < 1 or n < 1:
             return b""
         start = int(self.regs[L.REG_SWEEP_START])
@@ -166,7 +170,7 @@ class SimSerial:
         total = points * avg
         pos = (self._pos + np.arange(n)) % total
         k = pos // avg
-        t = (self.produced + np.arange(n)) / NOMINAL_RATE
+        t = (self.produced + np.arange(n) * devavg) / NOMINAL_RATE
         freqs = start + k.astype(np.int64) * step
         s11 = np.empty(n, dtype=complex)
         s21 = np.empty(n, dtype=complex)
@@ -177,12 +181,13 @@ class SimSerial:
             ea, eb, ec = self.errors
             s11 = (ea + eb * s11) / (1.0 - ec * s11)
         if self.noise > 0.0:
-            s11 = s11 + self.noise * self._cnoise(n)
-            s21 = s21 + self.noise * self._cnoise(n)
+            sig = self.noise / np.sqrt(devavg)
+            s11 = s11 + sig * self._cnoise(n)
+            s21 = s21 + sig * self._cnoise(n)
         self._pos = int((self._pos + n) % total)
-        self.produced += n
+        self.produced += n * devavg
         if self.rate > 0.0:  # cadence réelle : l'appareil ne produit que `rate` entrées/s
-            self._due = max(self._due, time.monotonic() - 0.5) + n / self.rate
+            self._due = max(self._due, time.monotonic() - 0.5) + n * devavg / self.rate
             delay = self._due - time.monotonic()
             if delay > 0:
                 time.sleep(delay)

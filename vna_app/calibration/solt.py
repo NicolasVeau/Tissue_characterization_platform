@@ -90,8 +90,9 @@ class Calibration:
         if freqs.shape != self.freqs.shape or np.max(np.abs(freqs - self.freqs)) > 1.0:
             raise CalibrationError(
                 "grille de fréquences différente de celle de la calibration "
-                f"({self.freqs[0]:.0f}–{self.freqs[-1]:.0f} Hz, {len(self.freqs)} pts) : "
-                "refaire la calibration pour ce sweep"
+                f"(sweep {freqs[0] / 1e6:g}–{freqs[-1] / 1e6:g} MHz, {freqs.size} pts ≠ "
+                f"cal {self.freqs[0] / 1e6:g}–{self.freqs[-1] / 1e6:g} MHz, "
+                f"{len(self.freqs)} pts) : aligner le sweep sur la calibration ou la refaire"
             )
 
     def apply(self, freqs, s_raw, delay_s: Optional[float] = None):

@@ -154,3 +154,19 @@ def test_refs_load_bad_file(tmp_path):
     bad.write_bytes(b"pas un npz")
     with pytest.raises(CalibrationError, match="illisibles"):
         Pipeline().load_refs(bad)
+
+
+def test_eps_grid_mismatch_message_names_both_grids():
+    """Le message nomme les deux grilles et le remède (réfs ε* vs sweep courant)."""
+    p = Pipeline()
+    f_ref = np.linspace(300e6, 1300e6, 101)
+    for name in ("air", "probe_short", "ref"):
+        p.capture(name, f_ref, np.ones((101, 2), dtype=complex))
+    p.eps_mode = "three_ref"
+    f = 500e3 + 5e6 * np.arange(201)
+    r = p.process(f, np.full((201, 2), 0.5 + 0j))
+    assert r.eps is None
+    (note,) = r.notes
+    assert "300–1300 MHz, 101 pts" in note
+    assert "0.5–1000.5 MHz, 201 pts" in note
+    assert "recapturer" in note

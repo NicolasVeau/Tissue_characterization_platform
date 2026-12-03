@@ -58,18 +58,21 @@ class Worker(QObject):
         except (LiteVNAError, ValueError) as e:
             self.error.emit(str(e))
 
-    @pyqtSlot(float, float, int, int)
-    def configure(self, start, stop, points, avg):
+    @pyqtSlot(float, float, int, int, int)
+    def configure(self, start, stop, points, avg, device_avg):
         if self._vna is None:
             self.error.emit("appareil non connecté")
             return
         try:
+            if device_avg != self._vna.device_average:
+                self._vna.set_average(device_avg)  # moyenne interne 0x40 (« IFBW »)
             self._vna.configure_sweep(start, stop, points, avg)
             self._params = {
                 "start": start,
                 "stop": stop,
                 "points": points,
                 "avg": avg,
+                "device_avg": device_avg,
                 "step_hz": self._vna.step_hz,
             }
         except (LiteVNAError, ValueError) as e:

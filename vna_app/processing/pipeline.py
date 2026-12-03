@@ -35,6 +35,14 @@ def _same_grid(a, b) -> bool:
     return a.shape == b.shape and (a.size == 0 or float(np.max(np.abs(a - b))) <= 1.0)
 
 
+def _grid_str(f) -> str:
+    """Grille lisible pour les messages d'erreur : « 300–1300 MHz, 101 pts »."""
+    f = np.asarray(f, dtype=float)
+    if f.size == 0:
+        return "grille vide"
+    return f"{f[0] / 1e6:g}–{f[-1] / 1e6:g} MHz, {f.size} pts"
+
+
 class Pipeline:
     def __init__(self):
         self.standards = {}  # nom -> (freqs, s_raw)
@@ -64,7 +72,11 @@ class Pipeline:
         f = self.standards["open"][0]
         for k in ("short", "load", "thru"):
             if k in self.standards and not _same_grid(self.standards[k][0], f):
-                raise CalibrationError(f"{k}: grille de fréquences différente de open")
+                raise CalibrationError(
+                    f"{k}: grille différente de open "
+                    f"({_grid_str(self.standards[k][0])} ≠ {_grid_str(f)}) — "
+                    "recapturer les standards sur une même grille"
+                )
         thru = self.standards["thru"][1][:, 1] if "thru" in self.standards else None
         self.cal = Calibration.from_measurements(
             f,
@@ -157,7 +169,11 @@ class Pipeline:
                     raise CalibrationError(f"référence manquante : {name}")
                 fx, sx = self.standards[name]
                 if not _same_grid(fx, freqs):
-                    raise CalibrationError(f"{name}: grille différente du sweep courant")
+                    raise CalibrationError(
+                        f"{name}: grille différente du sweep courant "
+                        f"({_grid_str(fx)} ≠ {_grid_str(freqs)}) — recapturer les "
+                        "références ε* sur cette grille (et les réenregistrer)"
+                    )
                 g.append(sx[:, 0])
             eps_ref = REFERENCE_LIQUIDS[self.ref_liquid](freqs)
             # birapport : invariant, donc sur S11 brut avec références brutes

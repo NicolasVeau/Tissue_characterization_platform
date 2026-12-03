@@ -38,7 +38,7 @@ READFIFO : `n` ≤ 255 entrées par commande ; pour un sweep de N points, boucle
 | 0x22    | u16    | valuesPerFrequency | Mesures par point (averaging matériel)           |
 | 0x26    | u8     | sweepMode (LiteVNA)| voir manuel                                       |
 | 0x30    | FIFO   | valuesFIFO         | Flux de mesures, entrées de 32 octets            |
-| 0x40    | u8     | averageSetting     | LiteVNA : moyenne (1,2,4… voir manuel)           |
+| 0x40    | u8     | averageSetting     | LiteVNA : moyenne interne (« IFBW »), voir note  |
 | 0x41    | u8     | si5351Power        | Puissance source < ~140 MHz                      |
 | 0x42    | u8     | adf4350Power       | Puissance source > ~140 MHz                      |
 | 0xF0    | u8     | deviceVariant      | 0x02 = SAA2 / LiteVNA                            |
@@ -53,6 +53,15 @@ sans changer la configuration.
 
 Fréquence du point k : `f_k = sweepStartHz + k * sweepStepHz`.
 Pour un sweep start/stop/N : `step = (stop - start) / (N - 1)` (entier Hz).
+
+Note 0x40 (mesuré au banc 2026-11-25, firmware 2.2) : l'appareil moyenne N
+mesures **avant** le FIFO et n'envoie toujours qu'UNE entrée par point (trafic
+USB ÷ N) ; le temps par point est ∝ N (~1,5 ms × N ; 531 entrées/s à N=1) et le
+plancher de bruit descend de 10·log₁₀(N) dB — vérifié sur σ(S21) de ×1 à ×128
+(−92 → −114 dB) ; σ(S11) sature à ≈ −64 dB dès N≈8 (plancher de stabilité).
+Lecture/écriture vérifiées pour 1,2,4…128. La valeur **persiste** dans
+l'appareil : c'est le réglage AVG du menu à l'écran (trouvé à 2 d'usine).
+Adapter les timeouts de lecture FIFO : chaque entrée coûte N unités de temps.
 
 ## Format d'une entrée FIFO (32 octets)
 | Offset | Type  | Champ      |

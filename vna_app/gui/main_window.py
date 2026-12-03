@@ -111,7 +111,7 @@ LAST_REFS = Path(
 class MainWindow(QMainWindow):
     _connect = pyqtSignal()
     _disconnect = pyqtSignal()
-    _configure = pyqtSignal(float, float, int, int)
+    _configure = pyqtSignal(float, float, int, int, int)
     _run = pyqtSignal(bool)
     _power = pyqtSignal(int, int)
 
@@ -264,6 +264,16 @@ class MainWindow(QMainWindow):
         self.avg = QSpinBox()
         self.avg.setRange(1, 255)
         self.avg.setValue(1)
+        self.dev_avg = QSpinBox()
+        self.dev_avg.setRange(1, 255)
+        self.dev_avg.setValue(1)
+        self.dev_avg.setToolTip(
+            "Moyenne interne de l'appareil (registre 0x40, équivalent IFBW) : plancher de\n"
+            "bruit −10·log10(N) dB mais sweep N fois plus lent. σ(S21) suit jusqu'à ×128 ;\n"
+            "σ(S11) sature à ≈ −64 dB dès ×8 (plancher de stabilité) — pour ε*, inutile\n"
+            "au-delà de 4–8. PERSISTE dans l'appareil (= réglage AVG du menu à l'écran) ;\n"
+            "la valeur est relue à la connexion."
+        )
         self.pwr_high = self._power_combo(3, "Puissance de la source au-dessus de ~140 MHz")
         self.pwr_low = self._power_combo(1, "Puissance de la source en dessous de ~140 MHz")
         self.chk_antispur = QCheckBox("Grille anti-raies (peigne 12 MHz du LiteVNA)")
@@ -289,6 +299,7 @@ class MainWindow(QMainWindow):
         form.addRow("Fin", self.stop_mhz)
         form.addRow("Points", self.points)
         form.addRow("Moyenne", self.avg)
+        form.addRow("Moy. appareil (IFBW)", self.dev_avg)
         form.addRow("Puissance > 140 MHz", self.pwr_high)
         form.addRow("Puissance < 140 MHz", self.pwr_low)
         form.addRow("", self.chk_antispur)
@@ -1459,6 +1470,8 @@ class MainWindow(QMainWindow):
 
     def on_connected(self, info):
         self.connected, self.info = True, info
+        # reflète la moyenne interne (0x40) telle qu'elle est DANS l'appareil (elle persiste)
+        self.dev_avg.setValue(int(info.get("average", 1)))
         self.status.setText(f"Connecté — fw {info['firmware']}")
         self.btn_conn.setEnabled(True)
         self.refresh_buttons()
@@ -1567,7 +1580,9 @@ class MainWindow(QMainWindow):
                 f" — grille anti-raies : {start_hz / 1e6:g}–{stop_hz / 1e6:g} MHz, "
                 f"{points} pts (écart ≥ {clr / 1e6:g} MHz)"
             )
-        self._configure.emit(float(start_hz), float(stop_hz), points, self.avg.value())
+        self._configure.emit(
+            float(start_hz), float(stop_hz), points, self.avg.value(), self.dev_avg.value()
+        )
         self._run.emit(continuous)
         self.status.setText("Acquisition…" + note)
 

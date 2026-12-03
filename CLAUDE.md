@@ -11,10 +11,12 @@ L'utilisateur est ingénieur RF/embarqué : pas besoin de vulgariser, être pré
   Device : `/dev/litevna` (symlink udev vers `/dev/ttyACM0`).
 - Protocole : binaire NanoVNA V2 / SAA2 → voir `docs/protocol.md` (référence
   obligatoire avant de toucher au driver).
-- Débit mesuré (firmware 2.2, 0,4–3 GHz, S11+S21) : ~300 entrées FIFO/s, soit
-  ~300 points/s à averaging=1. Un sweep 1001 pts ≈ 3,3 s, 201 pts ≈ 0,67 s.
-  Le temps est proportionnel à `points × averaging` (averaging=4 → ~78 pts/s) ;
-  le goulot est le VNA, pas l'USB (~10 Ko/s utilisés). Max 65535 pts.
+- Débit mesuré (firmware 2.2, 0,4–3 GHz, S11+S21) : ~530 entrées FIFO/s à
+  moyenne interne (reg 0x40) = 1 ; l'appareil sort d'usine à 2 (~300/s, menu
+  AVG de l'écran, la valeur persiste). Le temps est proportionnel à
+  `points × averaging (0x22) × moyenne interne (0x40)` ; le goulot est le VNA,
+  pas l'USB. 0x40 moyenne AVANT le FIFO (1 entrée/point, bruit −10·log₁₀N dB :
+  σ(S21) suit jusqu'à ×128, σ(S11) sature à ≈ −64 dB dès ×8). Max 65535 pts.
 - Les données renvoyées sont BRUTES (non calibrées). La calibration SOLT est
   faite côté hôte, jamais dans l'appareil.
 - Au-delà de 3 GHz la dynamique chute (>50 dB au lieu de >70 dB) ; la bande
